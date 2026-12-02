@@ -2,37 +2,35 @@
 
 Custom cursor icons for [Safelight](https://github.com/anthonyreimche/Safelight).
 
-Safelight's default cursors are good, but everyone's muscle memory comes from a
-different app. This extension lets you pick a cursor **preset** modelled on the
-tool you already know — or override any single cursor (or all of them) with a
-named icon or your own SVG — from its Preferences tab.
+Safelight's default cursors are good, but everyone's muscle memory is different.
+This extension lets you pick a cursor preset, or override any single cursor (or all
+of them) with a named icon or your own SVG, from its Preferences tab.
 
 It restyles the cursors Safelight draws on the Develop canvas: the colour /
 white-balance **picker**, **zoom in / out**, the **crosshair** (precise mode and
-crop drawing), and the crop **move** cursor. Pan and the crop resize arrows stay
+crop drawing), the crop **move** cursor and, on Safelight versions that have it,
+the crop **rotate** cursor. Pan and the crop resize arrows stay
 on the native OS cursors by default — every platform already renders a crisp hand
 and resize arrows at any display scaling — but you can override those too.
 
 ## Presets
 
-The extension ships a single built-in **Default** preset (a clean eyedropper,
+The extension ships a single built-in **Default** preset (a target-ring picker,
 magnifier zoom, crosshair and move). Beyond that, **you make your own**: save the
 current cursors as a named preset, rename / update / delete it, and
 **import / export** presets as JSON to share or back up. (The built-in Default is
 read-only; your saved presets aren't.)
 
-There are deliberately no "Photoshop" / "Lightroom" / "Capture One" / "darktable"
-presets: those apps' real cursors are proprietary (Adobe, Capture One) or
-GPL-licensed (RawTherapee / GIMP) and can't be shipped here, and we won't pass off
-look-alikes as the real thing. The art below is original, styled after the general
-photo-editor idiom.
+All cursor art is original; the extension doesn't imitate other editors' cursors.
 
 ## Per-cursor overrides
 
 Under the preset picker, each cursor has its own dropdown:
 
 - **From preset** — follow whatever the chosen preset uses (the default).
-- **System default** — Safelight's built-in cursor for that role.
+- **System default** — the native OS cursor for that role. The picker and Rotate
+  have no native cursor, so they get a target ring and a rotate arc much like
+  Safelight's own, drawn at the cursor's size.
 - A **named icon** — any art that suits that cursor (the picker offers the
   eyedropper, add/subtract droppers, loupe, crosshair and target).
 - **Custom SVG…** — paste your own SVG and set its hotspot (the active click
@@ -40,12 +38,19 @@ Under the preset picker, each cursor has its own dropdown:
   core so it stays visible on any photo.
 
 Each cursor also has a **size** (a percentage of the 24px art). There's a global
-**Default cursor size** (60% by default, so cursors sit at a small native scale
-rather than oversized), and any single cursor can override it. Native pan/resize
-cursors are sized by the OS, so their size control is disabled.
+**Default size** (60% by default, so cursors sit at a small native scale
+rather than oversized), and any single cursor can override it. A cursor with a
+size of its own keeps it when Default size changes; its ↺ button puts it back on
+the preset's size or Default size. Native pan/resize
+cursors are sized by the OS, so they show a dash in place of a size control.
 
-Changes apply instantly. "Reset tweaks" clears every per-cursor override, custom
-SVG and size while keeping the selected preset and the default size.
+Changes apply instantly. Safelight lets only one extension draw a given cursor:
+if another extension took one first (Crop & Straighten draws its own Rotate
+cursor), that row is greyed out and its preview shows the cursor in use. Once
+that extension is turned off, Custom Cursors takes the cursor back the next time
+this tab opens or Safelight starts. "Reset tweaks" returns every cursor to the selected
+preset, including a saved preset's own custom SVGs and sizes, and keeps the
+default size.
 
 ## How it works
 
@@ -72,16 +77,18 @@ npm run smoke      # server-renders the Preferences panel across all presets
 npm run check      # asserts the preset CRUD / import-export / scale logic
 npm run contact    # writes contact.html — a visual sheet of every cursor + hotspot
 npm run render-prefs # writes prefs.html — the Preferences tab with a theme shim
-npm run verify     # typecheck + check + smoke + build
+npm test           # vitest + check + smoke
+npm run verify     # typecheck + test + build
 ```
 
 React is provided by the host at runtime via `api.react`, so it is never bundled.
 
 ## Develop / test in the app
 
-Extensions ▸ Dev ▸ Choose folder… and point it at this folder, then ↻ Reload the
-row after each `npm run build`. The Preferences tab appears under
-Settings ▸ Extensions ▸ Custom Cursors.
+With the Developer Tools extension installed, use Extensions ▸ Dev ▸ Choose
+folder… and point it at this folder, then ↻ Reload the row after each
+`npm run build`. The tab appears in Preferences, under the Extensions heading of
+the sidebar, as Custom Cursors.
 
 ## Licence
 

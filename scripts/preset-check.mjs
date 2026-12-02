@@ -51,7 +51,7 @@ assert(cfg.userPresets[0].label === "Renamed", "rename");
 cfg = P.deletePreset(cfg, uid);
 assert(cfg.userPresets.length === 0 && cfg.preset === "safelight", "delete active reverts to safelight");
 
-const all = P.resolveAll(P.applyPreset(P.parseConfig(""), "classic"));
+const all = P.resolveAll(P.applyPreset(P.parseConfig(""), "safelight"));
 const pick = all.find((c) => c.id === "pick");
 const m = pick.image && pick.image.match(/width="(\d+)"/);
 assert(m && Number(m[1]) === Math.round(24 * P.DEFAULT_SCALE), "pick renders at default-scaled size");

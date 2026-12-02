@@ -96,6 +96,14 @@ var ART = {
     roles: ["crop-move", "crosshair"],
     inner: lines(`<path d="M8 3 V15 a1.5 1.5 0 0 0 1.5 1.5 H21"/><path d="M3 8 H14.5 a1.5 1.5 0 0 1 1.5 1.5 V21"/>`, 3, 1.6)
   },
+  // Rotate: a quarter arc with an arrowhead at each end.
+  rotate: {
+    label: "Rotate arc",
+    hotspotX: 12,
+    hotspotY: 12,
+    roles: ["crop-rotate"],
+    inner: lines(`<path d="M6 17A11 11 0 0 1 17 6"/><path d="M3.5 14.5L6 17L8.5 14.5"/><path d="M14.5 3.5L17 6L14.5 8.5"/>`, 3, 1.5)
+  },
   // Pan (hand) ────────────────────────────────────────────────────────────────
   hand: {
     label: "Open hand",
@@ -148,7 +156,8 @@ var NATIVE_CSS = {
   "crop-resize-nwse": "nwse-resize",
   "crop-resize-nesw": "nesw-resize",
   "crop-resize-ns": "ns-resize",
-  "crop-resize-ew": "ew-resize"
+  "crop-resize-ew": "ew-resize",
+  "crop-rotate": "grab"
 };
 var FALLBACK_LABELS = {
   pick: "Colour picker",
@@ -161,7 +170,8 @@ var FALLBACK_LABELS = {
   "crop-resize-nwse": "Resize (\u2196\u2198)",
   "crop-resize-nesw": "Resize (\u2197\u2199)",
   "crop-resize-ns": "Resize (\u2195)",
-  "crop-resize-ew": "Resize (\u2194)"
+  "crop-resize-ew": "Resize (\u2194)",
+  "crop-rotate": "Rotate"
 };
 var ROLES = [
   { role: "pick", hint: "White balance / colour sampling", group: "primary" },
@@ -169,6 +179,7 @@ var ROLES = [
   { role: "zoom-out", group: "primary" },
   { role: "crosshair", hint: "Precise mode / drawing a crop", group: "primary" },
   { role: "crop-move", hint: "Dragging the crop box", group: "primary" },
+  { role: "crop-rotate", hint: "Dragging outside the crop box to turn the photo", group: "primary", hostToken: true },
   { role: "pan", hint: "Hand \u2014 drag the image around", group: "advanced" },
   { role: "panning", group: "advanced" },
   { role: "crop-resize-nwse", group: "advanced" },
@@ -177,6 +188,9 @@ var ROLES = [
   { role: "crop-resize-ew", group: "advanced" }
 ];
 var ALL_ROLES = ROLES.map((r) => r.role);
+function managedRoles(labels) {
+  return ROLES.filter((r) => !r.hostToken || labels?.[r.role] !== void 0).map((r) => r.role);
+}
 var PRESETS = [
   {
     id: "safelight",
@@ -189,10 +203,24 @@ var PRESET_IDS = PRESETS.map((p) => p.id);
 var DEFAULT_SCALE = 0.6;
 var MIN_SCALE = 0.35;
 var MAX_SCALE = 2;
+var SCALE_STEPS_PER_UNIT = 20;
+var HOTSPOT_MAX = 32;
 var CONFIG_VERSION = 2;
 function clampScale(n) {
   if (!Number.isFinite(n)) return DEFAULT_SCALE;
-  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, n));
+  const snapped = Math.round(n * SCALE_STEPS_PER_UNIT) / SCALE_STEPS_PER_UNIT;
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, snapped));
+}
+function clampHotspot(n) {
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(HOTSPOT_MAX, Math.max(0, Math.round(n)));
+}
+function isUsableSvg(svg) {
+  const t = svg.trim();
+  if (!/^(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?=[\s>/])[^>]*(?:\/>|>[\s\S]*<\/svg>)$/i.test(t)) return false;
+  if (typeof DOMParser === "undefined") return true;
+  const doc = new DOMParser().parseFromString(t, "image/svg+xml");
+  return doc.documentElement.localName === "svg" && doc.getElementsByTagName("parsererror").length === 0;
 }
 var DEFAULT_CONFIG = {
   version: CONFIG_VERSION,
@@ -221,12 +249,22 @@ function asScales(v) {
 function isUserPresetShape(p) {
   return !!p && typeof p === "object" && typeof p.label === "string" && !!p.map && typeof p.map === "object";
 }
+function asCustom(v) {
+  const out = {};
+  const o = asObj(v);
+  for (const k of Object.keys(o)) {
+    const c = asObj(o[k]);
+    if (typeof c.svg !== "string") continue;
+    out[k] = { svg: c.svg, hotspotX: clampHotspot(Number(c.hotspotX)), hotspotY: clampHotspot(Number(c.hotspotY)) };
+  }
+  return out;
+}
 function sanitizeUserPreset(p) {
   return {
     id: typeof p.id === "string" ? p.id : genId(),
     label: String(p.label).slice(0, 80) || "Untitled",
     map: asObj(p.map),
-    custom: asObj(p.custom),
+    custom: asCustom(p.custom),
     scales: asScales(p.scales),
     defaultScale: typeof p.defaultScale === "number" ? clampScale(p.defaultScale) : void 0
   };
@@ -241,7 +279,7 @@ function parseConfig(raw) {
       version: CONFIG_VERSION,
       preset: typeof o.preset === "string" ? o.preset : "safelight",
       overrides: asObj(o.overrides),
-      custom: asObj(o.custom),
+      custom: asCustom(o.custom),
       scales: asScales(o.scales),
       defaultScale,
       userPresets: Array.isArray(o.userPresets) ? o.userPresets.filter(isUserPresetShape).map(sanitizeUserPreset) : []
@@ -280,7 +318,11 @@ function imageContribution(role, art, scale, fallback) {
 }
 function systemContribution(role, scale = DEFAULT_SCALE) {
   if (role === "pick") return imageContribution("pick", ART["reticle"], scale, "crosshair");
+  if (role === "crop-rotate") return imageContribution("crop-rotate", ART["rotate"], scale, NATIVE_CSS[role]);
   return { id: role, css: NATIVE_CSS[role] };
+}
+function hotspotWithin(n, scale, size) {
+  return Math.min(Math.max(0, size - 1), Math.max(0, Math.round(n * scale)));
 }
 function resolveRole(role, config) {
   const fallback = NATIVE_CSS[role];
@@ -288,8 +330,11 @@ function resolveRole(role, config) {
   const scale = scaleFor(role, config);
   if (choice === "custom") {
     const c = config.custom[role];
-    if (c && typeof c.svg === "string" && c.svg.includes("<svg")) {
-      return { id: role, image: scaleCustomSvg(c.svg, scale), hotspotX: Math.round(c.hotspotX * scale), hotspotY: Math.round(c.hotspotY * scale), fallback };
+    if (c && typeof c.svg === "string" && isUsableSvg(c.svg)) {
+      const image = scaleCustomSvg(c.svg, scale);
+      const w = Number(image.match(/\swidth="(\d+)"/)?.[1] ?? BASE);
+      const hh = Number(image.match(/\sheight="(\d+)"/)?.[1] ?? BASE);
+      return { id: role, image, hotspotX: hotspotWithin(c.hotspotX, scale, w), hotspotY: hotspotWithin(c.hotspotY, scale, hh), fallback };
     }
     return systemContribution(role, scale);
   }
@@ -298,8 +343,8 @@ function resolveRole(role, config) {
   if (!art) return systemContribution(role, scale);
   return imageContribution(role, art, scale, fallback);
 }
-function resolveAll(config) {
-  return ALL_ROLES.map((role) => resolveRole(role, config));
+function resolveAll(config, roles = ALL_ROLES) {
+  return roles.map((role) => resolveRole(role, config));
 }
 function snapshotFromConfig(config) {
   const map = {};
@@ -313,7 +358,8 @@ function snapshotFromConfig(config) {
 }
 function stable(s) {
   const sort = (o) => Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
-  return JSON.stringify({ map: sort(s.map), custom: sort(s.custom), scales: sort(s.scales), defaultScale: s.defaultScale });
+  const scales = Object.fromEntries(ALL_ROLES.map((r) => [r, clampScale(s.scales[r] ?? s.defaultScale)]));
+  return JSON.stringify({ map: sort(s.map), custom: sort(s.custom), scales, defaultScale: s.defaultScale });
 }
 function isDirty(config) {
   const p = getPreset(config, config.preset);
@@ -339,9 +385,18 @@ function applyPreset(config, id) {
     defaultScale: p?.defaultScale ?? config.defaultScale
   };
 }
+function resetTweaks(config) {
+  return { ...applyPreset(config, config.preset), defaultScale: config.defaultScale };
+}
+function patchCustomArt(config, role, patch) {
+  const cur = config.custom[role] ?? { svg: "", hotspotX: 12, hotspotY: 12 };
+  const next = { ...cur, ...patch };
+  return { ...config, custom: { ...config.custom, [role]: { svg: next.svg, hotspotX: clampHotspot(next.hotspotX), hotspotY: clampHotspot(next.hotspotY) } } };
+}
 function saveAsPreset(config, label) {
   const snap = snapshotFromConfig(config);
-  const preset = { id: genId(), label: label.trim() || "Untitled", map: snap.map, custom: snap.custom, scales: snap.scales, defaultScale: snap.defaultScale };
+  const taken = allPresets(config).map((p) => p.label);
+  const preset = { id: genId(), label: unusedLabel(typedLabel(label) || "Untitled", taken), map: snap.map, custom: snap.custom, scales: snap.scales, defaultScale: snap.defaultScale };
   return { ...config, userPresets: [...config.userPresets, preset], preset: preset.id, overrides: {} };
 }
 function updateActivePreset(config) {
@@ -353,7 +408,30 @@ function updateActivePreset(config) {
   return { ...config, userPresets, overrides: {} };
 }
 function renamePreset(config, id, label) {
-  return { ...config, userPresets: config.userPresets.map((p) => p.id === id ? { ...p, label: label.trim() || p.label } : p) };
+  const taken = allPresets(config).filter((p) => p.id !== id).map((p) => p.label);
+  return { ...config, userPresets: config.userPresets.map((p) => p.id === id ? { ...p, label: unusedLabel(typedLabel(label) || p.label, taken) } : p) };
+}
+function setRoleScale(config, role, scale) {
+  const next = clampScale(scale);
+  const scales = { ...config.scales };
+  const ownInPreset = getPreset(config, config.preset)?.scales?.[role] !== void 0;
+  if (!ownInPreset && next === config.defaultScale) delete scales[role];
+  else scales[role] = next;
+  return { ...config, scales };
+}
+function presetScale(config, role) {
+  return getPreset(config, config.preset)?.scales?.[role];
+}
+function hasOwnSize(config, role) {
+  const own = config.scales[role];
+  return own !== void 0 && own !== presetScale(config, role);
+}
+function followPresetSize(config, role) {
+  const scales = { ...config.scales };
+  const fromPreset = presetScale(config, role);
+  if (fromPreset === void 0) delete scales[role];
+  else scales[role] = fromPreset;
+  return { ...config, scales };
 }
 function deletePreset(config, id) {
   const next = { ...config, userPresets: config.userPresets.filter((p) => p.id !== id) };
@@ -378,74 +456,129 @@ function importPresets(config, json) {
   if (Array.isArray(data)) list = data;
   else if (data && typeof data === "object" && Array.isArray(data.presets)) list = data.presets;
   else if (isUserPresetShape(data)) list = [data];
-  const valid = list.filter(isUserPresetShape).map((p) => ({ ...sanitizeUserPreset(p), id: genId() }));
+  const taken = allPresets(config).map((p) => p.label);
+  const valid = list.filter(isUserPresetShape).map((p) => {
+    const preset = { ...sanitizeUserPreset(p), id: genId() };
+    preset.label = unusedLabel(typedLabel(preset.label) || "Untitled", taken);
+    taken.push(preset.label);
+    return preset;
+  });
   if (!valid.length) return { config, added: 0, error: "No cursor presets found in that data." };
   return { config: { ...config, userPresets: [...config.userPresets, ...valid] }, added: valid.length };
 }
+var SAVED_SUFFIX = " (saved)";
+function typedLabel(label) {
+  let t = label.trim();
+  const suffix = SAVED_SUFFIX.trim().toLowerCase();
+  while (t.toLowerCase().endsWith(suffix)) t = t.slice(0, -suffix.length).trim();
+  return t;
+}
+function unusedLabel(label, taken) {
+  const lower = new Set(taken.map((t) => t.toLowerCase()));
+  if (!lower.has(label.toLowerCase())) return label;
+  let n = 2;
+  while (lower.has(`${label} (${n})`.toLowerCase())) n++;
+  return `${label} (${n})`;
+}
 
 // src/runtime.ts
-var api = null;
-var React = null;
+var apiRef;
+var React;
 var CONFIG_KEY = "config";
+var heldElsewhere = /* @__PURE__ */ new Map();
 function initRuntime(_api) {
-  api = _api;
+  apiRef = _api;
   React = _api.react;
+  heldElsewhere.clear();
+}
+function api() {
+  if (!apiRef) throw new Error("Custom Cursors: api used before activate()");
+  return apiRef;
 }
 function h(type, props, ...children) {
   return React.createElement(type, props, ...children);
 }
 function cursorLabel(role) {
-  return api?.cursors?.labels?.[role] ?? FALLBACK_LABELS[role] ?? role;
+  return apiRef?.cursors?.labels?.[role] ?? FALLBACK_LABELS[role] ?? role;
+}
+function hostRoles() {
+  return managedRoles(apiRef?.cursors?.labels);
 }
 function hasUi() {
-  return !!api?.ui;
+  return !!apiRef?.ui;
 }
 function getUi() {
-  const ui = api.ui;
+  const ui = api().ui;
   if (!ui) throw new Error("Custom Cursors requires a newer Safelight build (api.ui).");
   return ui;
 }
 function getConfig() {
-  return parseConfig(api.settings.get(CONFIG_KEY, ""));
+  return parseConfig(api().settings.get(CONFIG_KEY, ""));
 }
 function saveConfig(config) {
-  api.settings.set(CONFIG_KEY, JSON.stringify(config));
+  api().settings.set(CONFIG_KEY, JSON.stringify(config));
   applyCursors(config);
 }
-function applyCursors(config) {
-  for (const contribution of resolveAll(config)) api.registerCursor(contribution);
+function applyCursors(config, retryHeld = false) {
+  const host = api();
+  const resolve = host.cursors?.resolve;
+  for (const contribution of resolveAll(config, hostRoles())) {
+    const role = contribution.id;
+    if (!retryHeld && resolve && heldElsewhere.get(role) === resolve(role)) continue;
+    host.registerCursor(contribution);
+    if (!resolve) continue;
+    const live = resolve(role);
+    if (shows(live, contribution)) heldElsewhere.delete(role);
+    else heldElsewhere.set(role, live);
+  }
+}
+function reclaimCursors() {
+  const config = getConfig();
+  applyCursors(config, true);
+  return config;
+}
+function shows(live, c) {
+  if (c.css !== void 0) return live === c.css;
+  if (c.image === void 0) return false;
+  const image = c.image.trim();
+  return live.includes(svgToDataUrl(image)) || live.includes(image);
+}
+function heldElsewhereCss(role) {
+  return heldElsewhere.get(role);
 }
 
 // src/preferences.ts
 var SPLIT = "linear-gradient(90deg,#dcdcdc 0 50%,#262626 50% 100%)";
+var LABEL_TEXT = "text-[11px] text-text-primary";
+var MUTED_TEXT = "text-[11px] text-text-muted";
+var NOTE_TEXT = "text-[11px] text-text-secondary";
+var SIZE_INPUT_WIDTH = "60px";
+var ROLE_COLUMN = 100;
+var ROW_GAP = 6;
+var SIZE_COLUMN = 98;
+var HELD_ELSEWHERE = "Another extension is drawing this cursor, so this setting has no effect while it's on.";
 var S = {
-  intro: { fontSize: "11px", color: "var(--color-text-secondary)", lineHeight: 1.45, margin: 0 },
-  presetMeta: { fontSize: "10px", color: "var(--color-text-muted)", lineHeight: 1.3 },
-  panel: { display: "flex", flexDirection: "column", gap: "6px", padding: "8px", borderRadius: "6px", border: "1px solid var(--color-border)", background: "var(--color-surface-1)" },
-  panelTitle: { fontSize: "11px", fontWeight: 600, color: "var(--color-text-primary)" },
-  sizeLabel: { fontSize: "11px", color: "var(--color-text-secondary)", whiteSpace: "nowrap" },
-  header: { textAlign: "left", background: "none", border: "none", color: "var(--color-text-muted)", font: "inherit", fontSize: "11px", letterSpacing: "0.05em", textTransform: "uppercase", cursor: "pointer", padding: "2px 0" },
-  roleInfo: { width: "100px", flexShrink: 0 },
-  roleLabel: { fontSize: "11px", fontWeight: 500, color: "var(--color-text-primary)" },
-  pctWrap: { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "2px", width: "60px", flexShrink: 0 },
-  sizeNA: { width: "60px", flexShrink: 0, textAlign: "right", paddingRight: "4px", fontSize: "11px", color: "var(--color-text-muted)" },
-  pct: { fontSize: "10px", color: "var(--color-text-muted)" },
-  previewBox: { width: "34px", height: "26px", flexShrink: 0, borderRadius: "4px", border: "1px solid var(--color-border)", overflow: "hidden", background: SPLIT, display: "flex", alignItems: "center", justifyContent: "center" },
-  previewImg: { maxWidth: "30px", maxHeight: "22px", display: "block" },
-  previewCss: { fontSize: "9px", fontWeight: 500, color: "#fff", background: "rgba(0,0,0,0.6)", padding: "1px 4px", borderRadius: "3px", letterSpacing: "0.04em" },
-  numLabel: { fontSize: "11px", color: "var(--color-text-secondary)", display: "flex", alignItems: "center", gap: "6px" },
-  note: { fontSize: "10px", color: "var(--color-text-muted)", lineHeight: 1.4, margin: 0 }
+  fallback: { margin: 0 },
+  roleInfo: { width: `${ROLE_COLUMN}px`, flexShrink: 0 },
+  selectWrap: { flex: 1, minWidth: 0 },
+  pctWrap: { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: "2px", width: `${SIZE_COLUMN}px`, flexShrink: 0 },
+  sizeNA: { width: `${SIZE_COLUMN}px`, flexShrink: 0, textAlign: "right", paddingRight: "4px" },
+  previewBox: { width: "34px", height: "26px", flexShrink: 0, borderRadius: "4px", border: "1px solid var(--color-border)", overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" },
+  previewImg: { maxWidth: "30px", maxHeight: "22px", display: "block" }
 };
+function takeChosenFile(input) {
+  const file = input.files?.[0];
+  input.value = "";
+  return file;
+}
 var CUSTOM_PLACEHOLDER = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">\n  <circle cx="12" cy="12" r="6" fill="none" stroke="#fff" stroke-width="3"/>\n  <circle cx="12" cy="12" r="6" fill="none" stroke="#111" stroke-width="1.4"/>\n</svg>';
 function choicesFor(role) {
   const arts = Object.keys(ART).filter((k) => ART[k].roles.includes(role)).map((k) => ({ value: k, label: ART[k].label }));
   return [{ value: "preset", label: "From preset" }, { value: "system", label: "System default" }, ...arts, { value: "custom", label: "Custom SVG\u2026" }];
 }
 function copyText(t) {
-  try {
-    void navigator.clipboard?.writeText(t);
-  } catch {
-  }
+  void navigator.clipboard?.writeText(t).catch(() => {
+  });
 }
 function downloadText(name, t) {
   try {
@@ -458,53 +591,75 @@ function downloadText(name, t) {
   } catch {
   }
 }
+function cursorImageUrl(css) {
+  return css.match(/^url\("([^"]+)"\)/)?.[1];
+}
 function CursorPreview({ role, config }) {
   const h2 = h;
+  const ui = getUi();
+  const held = heldElsewhereCss(role);
+  if (held !== void 0) {
+    const src = cursorImageUrl(held);
+    return h2(
+      "div",
+      { style: { ...S.previewBox, background: src ? SPLIT : ui.tokens.surface2, cursor: held }, title: HELD_ELSEWHERE },
+      src ? h2("img", { src, style: S.previewImg, alt: "", draggable: false }) : h2(ui.Badge, null, "OS")
+    );
+  }
   const c = resolveRole(role, config);
   const cursor = c.image ? `url("${svgToDataUrl(c.image)}") ${c.hotspotX ?? 0} ${c.hotspotY ?? 0}, ${c.fallback ?? "auto"}` : c.css ?? "auto";
-  const content = c.image ? h2("img", { src: svgToDataUrl(c.image), style: S.previewImg, alt: "", draggable: false }) : h2("span", { style: S.previewCss }, "OS");
+  const content = c.image ? h2("img", { src: svgToDataUrl(c.image), style: S.previewImg, alt: "", draggable: false }) : h2(ui.Badge, null, "OS");
   return h2(
     "div",
-    { style: { ...S.previewBox, cursor }, title: c.image ? "Hover to preview the cursor" : `System cursor: ${c.css} \u2014 hover to preview` },
+    { style: { ...S.previewBox, background: c.image ? SPLIT : ui.tokens.surface2, cursor }, title: c.image ? "Hover to preview the cursor" : `System cursor: ${c.css} \u2014 hover to preview` },
     content
   );
 }
-function CustomEditor({ role, config, onPatch }) {
+function CustomEditor({ role, label, config, onPatch }) {
   const h2 = h;
   const ui = getUi();
   const cur = config.custom[role] ?? { svg: "", hotspotX: 12, hotspotY: 12 };
   return h2(
     ui.Stack,
-    { gap: 6, style: { padding: "2px 0 6px 96px" } },
-    h2(ui.TextArea, { value: cur.svg, onChange: (v) => onPatch({ svg: v }), mono: true, rows: 4, placeholder: CUSTOM_PLACEHOLDER }),
+    { gap: 6, style: { padding: `2px 0 6px ${ROLE_COLUMN + ROW_GAP}px` } },
+    h2(ui.TextArea, { value: cur.svg, onChange: (v) => onPatch({ svg: v }), mono: true, rows: 4, placeholder: CUSTOM_PLACEHOLDER, "aria-label": `${label} custom SVG`, title: "Paste a small SVG; a 24\xD724 viewBox works best. The size control scales it." }),
+    cur.svg.trim() !== "" && !isUsableSvg(cur.svg) ? h2("span", { role: "alert", className: NOTE_TEXT }, "This SVG can't be read, so the system cursor is used.") : null,
     h2(
       ui.Row,
       { gap: 10, wrap: true },
-      h2("label", { style: S.numLabel }, "Hotspot X", h2(ui.NumberInput, { value: cur.hotspotX, onChange: (n) => onPatch({ hotspotX: n }), min: 0, max: 32, step: 1, width: "52px" })),
-      h2("label", { style: S.numLabel }, "Hotspot Y", h2(ui.NumberInput, { value: cur.hotspotY, onChange: (n) => onPatch({ hotspotY: n }), min: 0, max: 32, step: 1, width: "52px" }))
-    ),
-    h2("p", { style: S.note }, "Paste a small SVG (a 24\xD724 viewBox works best); the size control scales it. Hotspot is in the SVG's own pixels.")
+      h2(ui.Field, { label: "Hotspot X" }, h2(ui.NumberInput, { value: cur.hotspotX, onChange: (n) => onPatch({ hotspotX: n }), min: 0, max: HOTSPOT_MAX, step: 1, width: "52px", "aria-label": `${label} hotspot X`, title: "In the SVG's own pixels" })),
+      h2(ui.Field, { label: "Hotspot Y" }, h2(ui.NumberInput, { value: cur.hotspotY, onChange: (n) => onPatch({ hotspotY: n }), min: 0, max: HOTSPOT_MAX, step: 1, width: "52px", "aria-label": `${label} hotspot Y`, title: "In the SVG's own pixels" }))
+    )
   );
 }
-function RoleRow({ role, label, hint, config, onChoice, onScale, onPatch }) {
+function RoleRow({ role, label, hint, config, onChoice, onScale, onFollow, onPatch }) {
   const h2 = h;
   const ui = getUi();
   const value = config.overrides[role] ?? "preset";
+  const held = heldElsewhereCss(role) !== void 0;
   const isImage = !!resolveRole(role, config).image;
   const pct = Math.round(scaleFor(role, config) * 100);
-  const size = isImage ? h2("div", { style: S.pctWrap, title: "Cursor size (% of base)" }, h2(ui.NumberInput, { value: pct, onChange: (n) => onScale(n), min: 35, max: 200, step: 5, width: "42px" }), h2("span", { style: S.pct }, "%")) : h2("div", { style: S.sizeNA, title: "Sized by the operating system" }, "\u2014");
+  const own = hasOwnSize(config, role);
+  const fromPreset = getPreset(config, config.preset)?.scales?.[role] !== void 0;
+  const sizeTitle = own ? "Set for this cursor, so Default size doesn't change it" : fromPreset ? "Set by the preset, so Default size doesn't change it" : "Follows Default size";
+  const follow = h2(
+    ui.Button,
+    { variant: "ghost", size: "sm", onClick: onFollow, disabled: !own, "aria-label": fromPreset ? `${label}: use the preset's size` : `${label}: follow the default size`, title: fromPreset ? "Use the preset's size" : "Follow Default size" },
+    "\u21BA"
+  );
+  const size = held ? h2("div", { style: S.sizeNA, className: MUTED_TEXT, title: HELD_ELSEWHERE }, "\u2014") : isImage ? h2("div", { style: S.pctWrap }, h2(ui.NumberInput, { value: pct, onChange: (n) => onScale(n), min: 35, max: 200, step: 5, width: SIZE_INPUT_WIDTH, "aria-label": `${label} size`, title: sizeTitle }), h2("span", { className: MUTED_TEXT }, "%"), follow) : h2("div", { style: S.sizeNA, className: MUTED_TEXT, title: "Sized by the operating system" }, "\u2014");
   return h2(
     "div",
     { key: role },
     h2(
       ui.Row,
-      { gap: 6, style: { padding: "4px 0", borderBottom: `1px solid ${ui.tokens.borderSubtle}` } },
-      h2("div", { style: S.roleInfo, title: hint }, h2("span", { style: S.roleLabel }, label)),
-      h2(ui.Select, { value, onChange: onChoice, options: choicesFor(role), style: { flex: 1, minWidth: 0 } }),
+      { gap: ROW_GAP, style: { padding: "4px 0", borderBottom: `1px solid ${ui.tokens.borderSubtle}` } },
+      h2("div", { style: S.roleInfo, title: hint }, h2("span", { className: LABEL_TEXT }, label)),
+      h2("div", { style: S.selectWrap, title: held ? HELD_ELSEWHERE : void 0 }, h2(ui.Select, { value, onChange: onChoice, options: choicesFor(role), disabled: held, ariaLabel: `${label} cursor` })),
       size,
       h2(CursorPreview, { role, config })
     ),
-    value === "custom" ? h2(CustomEditor, { role, config, onPatch }) : null
+    value === "custom" && !held ? h2(CustomEditor, { role, label, config, onPatch }) : null
   );
 }
 function PreferencesPanel() {
@@ -516,8 +671,10 @@ function PreferencesPanel() {
   const [importText, setImportText] = useState("");
   const [msg, setMsg] = useState("");
   const [advOpen, setAdvOpen] = useState(false);
+  const fileRef = React.useRef(null);
+  React.useEffect(() => setConfig(reclaimCursors()), []);
   if (!hasUi()) {
-    return h2("p", { style: S.intro }, "Custom Cursors needs a newer version of Safelight (with the shared UI kit). The cursors still apply \u2014 only this settings panel is unavailable until you update.");
+    return h2("p", { style: S.fallback, className: NOTE_TEXT }, "Custom Cursors needs a newer version of Safelight (with the shared UI kit). The cursors still apply \u2014 only this settings panel is unavailable until you update.");
   }
   const ui = getUi();
   const commit = (next) => {
@@ -534,13 +691,9 @@ function PreferencesPanel() {
     else overrides[role] = value;
     commit({ ...config, overrides });
   };
-  const setScale = (role, pct) => commit({ ...config, scales: { ...config.scales, [role]: clampScale(pct / 100) } });
-  const patchCustom = (role, patch) => {
-    const cur = config.custom[role] ?? { svg: "", hotspotX: 12, hotspotY: 12 };
-    commit({ ...config, custom: { ...config.custom, [role]: { ...cur, ...patch } } });
-  };
+  const setScale = (role, pct) => commit(setRoleScale(config, role, pct / 100));
+  const patchCustom = (role, patch) => commit(patchCustomArt(config, role, patch));
   const setDefaultScale = (pct) => commit({ ...config, defaultScale: clampScale(pct / 100) });
-  const resetTweaks = () => commit({ ...config, overrides: {}, custom: {}, scales: {} });
   const presets = allPresets(config);
   const active = getPreset(config, config.preset);
   const dirty = isDirty(config);
@@ -560,44 +713,45 @@ function PreferencesPanel() {
     setImportText("");
     setMsg(`Imported ${r.added} preset${r.added === 1 ? "" : "s"}.`);
   };
-  const exportText = () => isUser && active ? exportPresets([config.userPresets.find((p) => p.id === config.preset)]) : exportCurrent(config, active?.label ?? "Cursors");
-  const primary = ROLES.filter((r) => r.group === "primary");
-  const advanced = ROLES.filter((r) => r.group === "advanced");
-  const renderRow = (r) => h2(RoleRow, { key: r.role, role: r.role, label: cursorLabel(r.role), hint: r.hint, config, onChoice: (v) => setChoice(r.role, v), onScale: (n) => setScale(r.role, n), onPatch: (p) => patchCustom(r.role, p) });
+  const exportText = () => {
+    const own = isUser ? config.userPresets.find((p) => p.id === config.preset) : void 0;
+    return own ? exportPresets([own]) : exportCurrent(config, active?.label ?? "Cursors");
+  };
+  const shown = hostRoles();
+  const primary = ROLES.filter((r) => r.group === "primary" && shown.includes(r.role));
+  const advanced = ROLES.filter((r) => r.group === "advanced" && shown.includes(r.role));
+  const renderRow = (r) => h2(RoleRow, { key: r.role, role: r.role, label: cursorLabel(r.role), hint: r.hint, config, onChoice: (v) => setChoice(r.role, v), onScale: (n) => setScale(r.role, n), onFollow: () => commit(followPresetSize(config, r.role)), onPatch: (p) => patchCustom(r.role, p) });
+  const card = (title, ...rest) => h2(ui.Card, null, h2(ui.Section, { title }, h2(ui.Stack, { gap: 6 }, ...rest)));
   const managePanel = () => {
     if (mode === "save" || mode === "rename") {
-      return h2("div", { style: S.panel }, h2("span", { style: S.panelTitle }, mode === "save" ? "Save current cursors as a preset" : "Rename preset"), h2(ui.TextInput, { value: name, onChange: setName, placeholder: "Preset name" }), h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", variant: "primary", onClick: confirmName }, mode === "save" ? "Save" : "Rename"), h2(ui.Button, { size: "sm", onClick: closeMode }, "Cancel")));
+      return card(mode === "save" ? "Save current cursors as a preset" : "Rename preset", h2(ui.TextInput, { value: name, onChange: setName, placeholder: "Preset name" }), h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", variant: "primary", onClick: confirmName }, mode === "save" ? "Save" : "Rename"), h2(ui.Button, { size: "sm", onClick: closeMode }, "Cancel")));
     }
     if (mode === "delete") {
-      return h2("div", { style: S.panel }, h2("span", { style: S.panelTitle }, `Delete \u201C${active?.label ?? ""}\u201D?`), h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", variant: "danger", onClick: () => {
+      return card("Delete preset", h2("span", { className: LABEL_TEXT }, `Delete \u201C${active?.label ?? ""}\u201D?`), h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", variant: "danger", onClick: () => {
         commit(deletePreset(config, config.preset));
         closeMode();
       } }, "Delete"), h2(ui.Button, { size: "sm", onClick: closeMode }, "Cancel")));
     }
     if (mode === "export") {
       const text = exportText();
-      return h2("div", { style: S.panel }, h2("span", { style: S.panelTitle }, "Export preset"), h2(ui.TextArea, { value: text, onChange: () => {
+      return card("Export preset", h2(ui.TextArea, { value: text, onChange: () => {
       }, mono: true, rows: 5, readOnly: true }), h2(ui.Row, { gap: 6, wrap: true }, h2(ui.Button, { size: "sm", onClick: () => copyText(text) }, "Copy"), h2(ui.Button, { size: "sm", onClick: () => downloadText("cursor-presets.json", text) }, "Download"), config.userPresets.length > 1 ? h2(ui.Button, { size: "sm", onClick: () => downloadText("cursor-presets.json", exportPresets(config.userPresets)) }, "Download all") : null, h2(ui.Button, { size: "sm", onClick: closeMode }, "Close")));
     }
     if (mode === "import") {
-      return h2("div", { style: S.panel }, h2("span", { style: S.panelTitle }, "Import presets"), h2(ui.TextArea, { value: importText, onChange: setImportText, mono: true, rows: 4, placeholder: "Paste exported preset JSON here\u2026" }), h2("input", { type: "file", accept: ".json,application/json", onChange: (e) => {
-        const f = e.target.files?.[0];
+      return card("Import presets", h2(ui.TextArea, { value: importText, onChange: setImportText, mono: true, rows: 4, placeholder: "Paste exported preset JSON here\u2026" }), h2("input", { ref: fileRef, type: "file", accept: ".json,application/json", style: { display: "none" }, onChange: (e) => {
+        const f = takeChosenFile(e.target);
         if (f) void f.text().then((t) => setImportText(t));
-      }, style: { fontSize: "11px", color: "var(--color-text-secondary)" } }), msg ? h2("span", { style: S.note }, msg) : null, h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", variant: "primary", onClick: doImport, disabled: !importText.trim() }, "Import"), h2(ui.Button, { size: "sm", onClick: closeMode }, "Close")));
+      } }), msg ? h2("span", { className: MUTED_TEXT }, msg) : null, h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", onClick: () => fileRef.current?.click() }, "Choose file\u2026"), h2(ui.Button, { size: "sm", variant: "primary", onClick: doImport, disabled: !importText.trim() }, "Import"), h2(ui.Button, { size: "sm", onClick: closeMode }, "Close")));
     }
     return null;
   };
   return h2(
     ui.Stack,
     { gap: 10, style: { maxWidth: "560px" } },
-    h2("p", { style: S.intro }, "Pick a preset, fine-tune any cursor's art and size or paste your own SVG, and save your own presets."),
-    // Preset picker (dropdown) + meta
     h2(ui.Select, { value: config.preset, onChange: (id) => {
       commit(applyPreset(config, id));
       closeMode();
-    }, options: presets.map((p) => ({ value: p.id, label: p.builtin ? p.label : `${p.label} (saved)` })) }),
-    h2("div", { style: S.presetMeta }, `${active?.description ?? (isUser ? "Your saved preset" : "")}${dirty ? "  \u2022 modified" : ""}`),
-    // Preset toolbar
+    }, options: presets.map((p) => ({ value: p.id, label: p.builtin ? p.label : `${p.label}${SAVED_SUFFIX}` })), ariaLabel: "Preset", title: active?.description ?? (isUser ? "Your saved preset" : void 0) }),
     h2(
       ui.Row,
       { gap: 6, wrap: true },
@@ -616,19 +770,18 @@ function PreferencesPanel() {
         setImportText("");
         setMsg("");
         setMode("import");
-      } }, "Import")
+      } }, "Import"),
+      dirty ? h2(ui.Badge, null, "Modified") : null
     ),
     managePanel(),
-    // Default size + reset on one line
     h2(
       ui.Row,
       { gap: 12, align: "center", justify: "space-between" },
-      h2(ui.Row, { gap: 6 }, h2("span", { style: S.sizeLabel }, "Default size"), h2(ui.NumberInput, { value: Math.round(config.defaultScale * 100), onChange: setDefaultScale, min: 35, max: 200, step: 5, width: "52px" }), h2("span", { style: S.pct }, "%")),
-      h2(ui.Button, { size: "sm", onClick: resetTweaks, title: "Clear per-cursor overrides, custom SVGs and sizes (keeps the preset and default size)" }, "Reset tweaks")
+      h2(ui.Field, { label: "Default size" }, h2(ui.Row, { gap: 6 }, h2(ui.NumberInput, { value: Math.round(config.defaultScale * 100), onChange: setDefaultScale, min: 35, max: 200, step: 5, width: SIZE_INPUT_WIDTH, "aria-label": "Default size" }), h2("span", { className: MUTED_TEXT }, "%"))),
+      h2(ui.Button, { size: "sm", onClick: () => commit(resetTweaks(config)), title: "Return every cursor to the selected preset (keeps the default size)" }, "Reset tweaks")
     ),
     ...primary.map(renderRow),
-    // Advanced (collapsed)
-    h2("button", { type: "button", style: S.header, onClick: () => setAdvOpen(!advOpen) }, `${advOpen ? "\u25BE" : "\u25B8"} Advanced \u2014 pan & resize (system by default)`),
+    h2(ui.Row, { gap: 0 }, h2(ui.Button, { variant: "ghost", size: "sm", onClick: () => setAdvOpen(!advOpen), "aria-expanded": advOpen, title: "Pan and resize use the system cursors by default" }, `${advOpen ? "\u25BE" : "\u25B8"} Pan and resize`)),
     advOpen ? h2(ui.Stack, { gap: 0 }, ...advanced.map(renderRow)) : null
   );
 }
@@ -636,7 +789,7 @@ function PreferencesPanel() {
 // src/index.ts
 function activate(api2) {
   initRuntime(api2);
-  applyCursors(getConfig());
+  reclaimCursors();
   api2.registerSettings({
     title: "Custom Cursors",
     keywords: ["cursor", "cursors", "pointer", "eyedropper", "picker", "crosshair", "icon", "theme"],

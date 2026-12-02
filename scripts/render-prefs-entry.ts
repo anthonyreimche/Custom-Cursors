@@ -9,8 +9,8 @@ import { PreferencesPanel } from "../src/preferences";
 import { makeFakeApi } from "./test-harness";
 
 const config = JSON.stringify({
-  preset: "classic",
-  overrides: { "zoom-in": "target-plus", crosshair: "custom" },
+  preset: "safelight",
+  overrides: { "zoom-in": "magnifier-plus", crosshair: "custom" },
   custom: { crosshair: { svg: "", hotspotX: 12, hotspotY: 12 } },
 });
 const { api } = makeFakeApi(React, config);

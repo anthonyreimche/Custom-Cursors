@@ -22,7 +22,8 @@ export type CursorRole =
   | "crop-resize-nwse"
   | "crop-resize-nesw"
   | "crop-resize-ns"
-  | "crop-resize-ew";
+  | "crop-resize-ew"
+  | "crop-rotate";
 
 /** The coordinate space every cursor is drawn in. */
 export const BASE = 24;
@@ -156,6 +157,15 @@ export const ART: Record<string, ArtDef> = {
     hotspotY: 12,
     roles: ["crop-move", "crosshair"],
     inner: lines(`<path d="M8 3 V15 a1.5 1.5 0 0 0 1.5 1.5 H21"/><path d="M3 8 H14.5 a1.5 1.5 0 0 1 1.5 1.5 V21"/>`, 3, 1.6),
+  },
+
+  // Rotate: a quarter arc with an arrowhead at each end.
+  rotate: {
+    label: "Rotate arc",
+    hotspotX: 12,
+    hotspotY: 12,
+    roles: ["crop-rotate"],
+    inner: lines(`<path d="M6 17A11 11 0 0 1 17 6"/><path d="M3.5 14.5L6 17L8.5 14.5"/><path d="M14.5 3.5L17 6L14.5 8.5"/>`, 3, 1.5),
   },
 
   // Pan (hand) ────────────────────────────────────────────────────────────────

@@ -2,49 +2,67 @@
 // outside the app. Provides stub api.ui components (the real Tailwind-styled kit
 // only renders inside the app) so render tests exercise structure + labels.
 
+import type { ChangeEvent } from "react";
+import type { SafelightAPI, UIKit } from "../src/safelight";
 import { FALLBACK_LABELS } from "../src/presets";
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Any = any;
+type ReactLib = typeof import("react");
 
-export function makeStubUi(React: Any) {
+export function makeStubUi(React: ReactLib): UIKit {
   const h = React.createElement;
   // Match the real kit's flex layout so headless renders represent in-app layout.
-  const stack = (p: Any) => h("div", { style: { display: "flex", flexDirection: "column", gap: p?.gap ?? 8, ...p?.style } }, p?.children);
-  const row = (p: Any) => h("div", { style: { display: "flex", gap: p?.gap ?? 8, alignItems: p?.align ?? "center", justifyContent: p?.justify, flexWrap: p?.wrap ? "wrap" : undefined, ...p?.style } }, p?.children);
   return {
-    Button: (p: Any) => h("button", { type: "button", onClick: p.onClick, title: p.title }, p.children),
-    Select: (p: Any) =>
+    Button: ({ variant: _v, size: _s, active: _a, full: _f, children, ...rest }) => h("button", { type: "button", ...rest }, children),
+    Select: (p) =>
       h(
         "select",
-        { value: p.value, onChange: (e: Any) => p.onChange(e.target.value), style: p.style },
-        (p.options ?? []).map((o: Any) => h("option", { key: o.value, value: o.value }, o.label)),
+        { value: p.value, title: p.title, disabled: p.disabled, "aria-label": p.ariaLabel, onChange: (e: ChangeEvent<HTMLSelectElement>) => p.onChange(e.target.value) },
+        (p.options ?? []).map((o) => h("option", { key: o.value, value: o.value }, o.label)),
       ),
-    TextInput: (p: Any) => h("input", { value: p.value, onChange: (e: Any) => p.onChange(e.target.value) }),
-    NumberInput: (p: Any) => h("input", { type: "number", value: p.value, onChange: (e: Any) => p.onChange(Number(e.target.value)) }),
-    TextArea: (p: Any) => h("textarea", { value: p.value, placeholder: p.placeholder, onChange: (e: Any) => p.onChange(e.target.value) }),
-    Toggle: (p: Any) => h("button", { type: "button", onClick: () => p.onChange(!p.checked) }, p.label),
-    SegmentedControl: (p: Any) =>
-      h("div", null, (p.options ?? []).map((o: Any) => h("button", { key: o.value, type: "button", onClick: () => p.onChange(o.value) }, o.label))),
-    Field: (p: Any) => h("div", null, p.label, p.children, p.hint),
-    Section: (p: Any) => h("div", null, h("div", null, p.title, p.right), p.children),
-    Card: (p: Any) => h("div", { style: p?.style }, p?.children),
-    Badge: (p: Any) => h("span", null, p.children),
+    TextInput: ({ value, onChange, ...rest }) => h("input", { ...rest, value, onChange: (e: ChangeEvent<HTMLInputElement>) => onChange(e.target.value) }),
+    NumberInput: ({ value, onChange, width: _w, ...rest }) =>
+      h("input", { ...rest, type: "number", value, onChange: (e: ChangeEvent<HTMLInputElement>) => onChange(Number(e.target.value)) }),
+    TextArea: ({ value, onChange, mono: _m, ...rest }) => h("textarea", { ...rest, value, onChange: (e: ChangeEvent<HTMLTextAreaElement>) => onChange(e.target.value) }),
+    Toggle: (p) => h("button", { type: "button", onClick: () => p.onChange(!p.checked) }, p.label),
+    SegmentedControl: (p) =>
+      h("div", null, p.options.map((o) => h("button", { key: o.value, type: "button", title: o.title, onClick: () => p.onChange(o.value) }, o.label))),
+    Field: (p) => h("label", null, h("span", null, p.label), p.children, p.hint),
+    Section: (p) => h("section", null, h("div", null, p.title, p.right), p.children),
+    Card: (p) => h("div", { "data-card": "" }, p.children),
+    Badge: (p) => h("span", { "data-badge": "" }, p.children),
     ProgressBar: () => h("div"),
-    Stack: stack,
-    Row: row,
+    LoadingDots: (p) => h("span", null, p.label),
+    Skeleton: () => h("div"),
+    useDelayedFlag: (active) => active,
+    Stack: (p) => h("div", { style: { display: "flex", flexDirection: "column", gap: p.gap ?? 8, ...p.style } }, p.children),
+    Row: (p) =>
+      h("div", { style: { display: "flex", gap: p.gap ?? 8, alignItems: p.align ?? "center", justifyContent: p.justify, flexWrap: p.wrap ? "wrap" : undefined, ...p.style } }, p.children),
     tokens: {
-      surface0: "", surface1: "", surface2: "", surface3: "", surface4: "",
-      border: "", borderSubtle: "", textPrimary: "", textSecondary: "", textMuted: "",
-      accent: "", accentHover: "", sliderFill: "", rating: "", fontMono: "",
+      surface0: "var(--color-surface-0)", surface1: "var(--color-surface-1)", surface2: "var(--color-surface-2)",
+      surface3: "var(--color-surface-3)", surface4: "var(--color-surface-4)",
+      border: "var(--color-border)", borderSubtle: "var(--color-border-subtle)",
+      textPrimary: "var(--color-text-primary)", textSecondary: "var(--color-text-secondary)", textMuted: "var(--color-text-muted)",
+      accent: "var(--color-accent)", accentHover: "var(--color-accent-hover)", sliderFill: "var(--color-slider-fill)", rating: "var(--color-rating)",
+      labelRed: "var(--color-label-red)", labelYellow: "var(--color-label-yellow)", labelGreen: "var(--color-label-green)",
+      labelBlue: "var(--color-label-blue)", labelPurple: "var(--color-label-purple)", white: "var(--color-white)",
+      fontMono: "var(--font-mono)", fontCode: "var(--font-code)",
     },
   };
 }
 
-export function makeFakeApi(React: Any, config?: string) {
+/** Seeds the panel's open sub-panel and Advanced disclosure, which a server render
+ *  can't reach by clicking. Keyed on their initial values: `mode` is the panel's
+ *  only useState(null) and `advOpen` its only useState(false). */
+export function seededReact(React: ReactLib, seed: { mode?: string; advOpen?: boolean }): ReactLib {
+  const useState = ((init: unknown) =>
+    React.useState(init === null && seed.mode !== undefined ? seed.mode : init === false && seed.advOpen ? true : init)) as ReactLib["useState"];
+  return { ...React, useState };
+}
+
+export function makeFakeApi(React: ReactLib, config?: string) {
   const store: Record<string, unknown> = {};
   if (config) store.config = config;
-  const api: Any = {
+  const fake = {
     react: React,
     settings: {
       get: (k: string, f: unknown) => (k in store ? store[k] : f),
@@ -56,8 +74,10 @@ export function makeFakeApi(React: Any, config?: string) {
     registerCursor: () => {},
     registerSettings: () => {},
     preferences: { open: () => {} },
-    cursors: { labels: FALLBACK_LABELS },
+    cursors: { labels: FALLBACK_LABELS, resolve: (t: string) => t },
     ui: makeStubUi(React),
   };
+  // The panel touches only the members above; the rest of SafelightAPI stays unstubbed.
+  const api = fake as unknown as SafelightAPI;
   return { api, store };
 }

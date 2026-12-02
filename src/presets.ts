@@ -39,12 +39,17 @@ export const NATIVE_CSS: Record<CursorRole, string> = {
   "crop-resize-nesw": "nesw-resize",
   "crop-resize-ns": "ns-resize",
   "crop-resize-ew": "ew-resize",
+  "crop-rotate": "grab",
 };
 
 export interface RoleMeta {
   role: CursorRole;
   hint?: string;
   group: "primary" | "advanced";
+  /** Managed only on a host whose cursor vocabulary (api.cursors.labels) names
+   *  the token: older cores have no such cursor, and there another extension
+   *  may hold the id. */
+  hostToken?: boolean;
 }
 
 // Display names come from core (api.cursors.labels); this is the fallback only.
@@ -60,6 +65,7 @@ export const FALLBACK_LABELS: Record<CursorRole, string> = {
   "crop-resize-nesw": "Resize (↗↙)",
   "crop-resize-ns": "Resize (↕)",
   "crop-resize-ew": "Resize (↔)",
+  "crop-rotate": "Rotate",
 };
 
 export const ROLES: RoleMeta[] = [
@@ -68,6 +74,7 @@ export const ROLES: RoleMeta[] = [
   { role: "zoom-out", group: "primary" },
   { role: "crosshair", hint: "Precise mode / drawing a crop", group: "primary" },
   { role: "crop-move", hint: "Dragging the crop box", group: "primary" },
+  { role: "crop-rotate", hint: "Dragging outside the crop box to turn the photo", group: "primary", hostToken: true },
   { role: "pan", hint: "Hand — drag the image around", group: "advanced" },
   { role: "panning", group: "advanced" },
   { role: "crop-resize-nwse", group: "advanced" },
@@ -77,6 +84,11 @@ export const ROLES: RoleMeta[] = [
 ];
 
 export const ALL_ROLES: CursorRole[] = ROLES.map((r) => r.role);
+
+/** The roles a host with this cursor vocabulary can show. */
+export function managedRoles(labels: Readonly<Record<string, string>> | undefined): CursorRole[] {
+  return ROLES.filter((r) => !r.hostToken || labels?.[r.role] !== undefined).map((r) => r.role);
+}
 
 export interface Preset {
   id: string;
@@ -117,6 +129,11 @@ export interface CustomArt {
 export const DEFAULT_SCALE = 0.6;
 export const MIN_SCALE = 0.35;
 export const MAX_SCALE = 2;
+/** Sizes move in the size inputs' 5% steps: 20 to the unit. */
+const SCALE_STEPS_PER_UNIT = 20;
+
+/** Custom-SVG hotspots are whole pixels in the SVG's own space, 0..HOTSPOT_MAX. */
+export const HOTSPOT_MAX = 32;
 
 /** Bumped when a persisted config needs migrating. v2 reset the oversized v1
  *  default cursor size. */
@@ -124,7 +141,23 @@ export const CONFIG_VERSION = 2;
 
 export function clampScale(n: number): number {
   if (!Number.isFinite(n)) return DEFAULT_SCALE;
-  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, n));
+  const snapped = Math.round(n * SCALE_STEPS_PER_UNIT) / SCALE_STEPS_PER_UNIT;
+  return Math.min(MAX_SCALE, Math.max(MIN_SCALE, snapped));
+}
+
+export function clampHotspot(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  return Math.min(HOTSPOT_MAX, Math.max(0, Math.round(n)));
+}
+
+/** Whether markup is one whole SVG element the browser can draw as a cursor. */
+export function isUsableSvg(svg: string): boolean {
+  const t = svg.trim();
+  if (!/^(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg(?=[\s>/])[^>]*(?:\/>|>[\s\S]*<\/svg>)$/i.test(t)) return false;
+  // Node (the dev scripts and tests) has no DOMParser; the pattern above stands alone there.
+  if (typeof DOMParser === "undefined") return true;
+  const doc = new DOMParser().parseFromString(t, "image/svg+xml");
+  return doc.documentElement.localName === "svg" && doc.getElementsByTagName("parsererror").length === 0;
 }
 
 // ── A user-saved preset ────────────────────────────────────────────────────────
@@ -187,12 +220,23 @@ export function isUserPresetShape(p: unknown): p is UserPreset {
   );
 }
 
+function asCustom(v: unknown): Partial<Record<CursorRole, CustomArt>> {
+  const out: Partial<Record<CursorRole, CustomArt>> = {};
+  const o = asObj<Record<string, unknown>>(v);
+  for (const k of Object.keys(o)) {
+    const c = asObj<Partial<CustomArt>>(o[k]);
+    if (typeof c.svg !== "string") continue;
+    out[k as CursorRole] = { svg: c.svg, hotspotX: clampHotspot(Number(c.hotspotX)), hotspotY: clampHotspot(Number(c.hotspotY)) };
+  }
+  return out;
+}
+
 function sanitizeUserPreset(p: UserPreset): UserPreset {
   return {
     id: typeof p.id === "string" ? p.id : genId(),
     label: String(p.label).slice(0, 80) || "Untitled",
     map: asObj(p.map),
-    custom: asObj(p.custom),
+    custom: asCustom(p.custom),
     scales: asScales(p.scales),
     defaultScale: typeof p.defaultScale === "number" ? clampScale(p.defaultScale) : undefined,
   };
@@ -211,7 +255,7 @@ export function parseConfig(raw: unknown): Config {
       version: CONFIG_VERSION,
       preset: typeof o.preset === "string" ? o.preset : "safelight",
       overrides: asObj(o.overrides),
-      custom: asObj(o.custom),
+      custom: asCustom(o.custom),
       scales: asScales(o.scales),
       defaultScale,
       userPresets: Array.isArray(o.userPresets) ? o.userPresets.filter(isUserPresetShape).map(sanitizeUserPreset) : [],
@@ -271,11 +315,17 @@ function imageContribution(role: CursorRole, art: { inner: string; hotspotX: num
   };
 }
 
-/** The app's built-in spec for a role: the (scaled) sample-ring image for `pick`,
- *  else the native CSS keyword (which the OS sizes itself). */
+/** The app's built-in spec for a role: core draws `pick` and `crop-rotate` as
+ *  images, which these scaled equivalents stand in for; the rest are native CSS
+ *  keywords, which the OS sizes itself. */
 export function systemContribution(role: CursorRole, scale = DEFAULT_SCALE): CursorContribution {
   if (role === "pick") return imageContribution("pick", ART["reticle"], scale, "crosshair");
+  if (role === "crop-rotate") return imageContribution("crop-rotate", ART["rotate"], scale, NATIVE_CSS[role]);
   return { id: role, css: NATIVE_CSS[role] };
+}
+
+function hotspotWithin(n: number, scale: number, size: number): number {
+  return Math.min(Math.max(0, size - 1), Math.max(0, Math.round(n * scale)));
 }
 
 /** Build the concrete cursor contribution for a role under a config. */
@@ -286,8 +336,11 @@ export function resolveRole(role: CursorRole, config: Config): CursorContributio
 
   if (choice === "custom") {
     const c = config.custom[role];
-    if (c && typeof c.svg === "string" && c.svg.includes("<svg")) {
-      return { id: role, image: scaleCustomSvg(c.svg, scale), hotspotX: Math.round(c.hotspotX * scale), hotspotY: Math.round(c.hotspotY * scale), fallback };
+    if (c && typeof c.svg === "string" && isUsableSvg(c.svg)) {
+      const image = scaleCustomSvg(c.svg, scale);
+      const w = Number(image.match(/\swidth="(\d+)"/)?.[1] ?? BASE);
+      const hh = Number(image.match(/\sheight="(\d+)"/)?.[1] ?? BASE);
+      return { id: role, image, hotspotX: hotspotWithin(c.hotspotX, scale, w), hotspotY: hotspotWithin(c.hotspotY, scale, hh), fallback };
     }
     return systemContribution(role, scale);
   }
@@ -299,8 +352,8 @@ export function resolveRole(role: CursorRole, config: Config): CursorContributio
 }
 
 /** Every managed role resolved under a config — the full set to (re)register. */
-export function resolveAll(config: Config): CursorContribution[] {
-  return ALL_ROLES.map((role) => resolveRole(role, config));
+export function resolveAll(config: Config, roles: CursorRole[] = ALL_ROLES): CursorContribution[] {
+  return roles.map((role) => resolveRole(role, config));
 }
 
 // ── Snapshots & dirty state ─────────────────────────────────────────────────────
@@ -323,10 +376,13 @@ function snapshotFromConfig(config: Config): Snapshot {
   return { map, custom, scales: { ...config.scales }, defaultScale: config.defaultScale };
 }
 
+/** Sizes compare as shown: a cursor's own size equal to the default size it
+ *  would inherit reads the same as having none. */
 function stable(s: Snapshot): string {
   const sort = (o: Record<string, unknown>) =>
     Object.fromEntries(Object.keys(o).sort().map((k) => [k, o[k]]));
-  return JSON.stringify({ map: sort(s.map), custom: sort(s.custom), scales: sort(s.scales), defaultScale: s.defaultScale });
+  const scales = Object.fromEntries(ALL_ROLES.map((r) => [r, clampScale(s.scales[r] ?? s.defaultScale)]));
+  return JSON.stringify({ map: sort(s.map), custom: sort(s.custom), scales, defaultScale: s.defaultScale });
 }
 
 /** Has the current config drifted from its selected preset? */
@@ -360,10 +416,26 @@ export function applyPreset(config: Config, id: string): Config {
   };
 }
 
+/** Return every cursor to the selected preset, its own custom SVGs and sizes
+ *  included, keeping the current default size. */
+export function resetTweaks(config: Config): Config {
+  return { ...applyPreset(config, config.preset), defaultScale: config.defaultScale };
+}
+
+export type CustomPatch = Partial<CustomArt>;
+
+/** Edit a role's custom SVG or hotspot, clamping the hotspot to its range. */
+export function patchCustomArt(config: Config, role: CursorRole, patch: CustomPatch): Config {
+  const cur = config.custom[role] ?? { svg: "", hotspotX: 12, hotspotY: 12 };
+  const next: CustomArt = { ...cur, ...patch };
+  return { ...config, custom: { ...config.custom, [role]: { svg: next.svg, hotspotX: clampHotspot(next.hotspotX), hotspotY: clampHotspot(next.hotspotY) } } };
+}
+
 /** Save the current state as a new user preset and select it. */
 export function saveAsPreset(config: Config, label: string): Config {
   const snap = snapshotFromConfig(config);
-  const preset: UserPreset = { id: genId(), label: label.trim() || "Untitled", map: snap.map, custom: snap.custom, scales: snap.scales, defaultScale: snap.defaultScale };
+  const taken = allPresets(config).map((p) => p.label);
+  const preset: UserPreset = { id: genId(), label: unusedLabel(typedLabel(label) || "Untitled", taken), map: snap.map, custom: snap.custom, scales: snap.scales, defaultScale: snap.defaultScale };
   return { ...config, userPresets: [...config.userPresets, preset], preset: preset.id, overrides: {} };
 }
 
@@ -378,7 +450,41 @@ export function updateActivePreset(config: Config): Config {
 }
 
 export function renamePreset(config: Config, id: string, label: string): Config {
-  return { ...config, userPresets: config.userPresets.map((p) => (p.id === id ? { ...p, label: label.trim() || p.label } : p)) };
+  const taken = allPresets(config).filter((p) => p.id !== id).map((p) => p.label);
+  return { ...config, userPresets: config.userPresets.map((p) => (p.id === id ? { ...p, label: unusedLabel(typedLabel(label) || p.label, taken) } : p)) };
+}
+
+/** Set a cursor's own size. A size equal to the default size it would inherit
+ *  drops its entry instead, unless the selected preset sets that cursor's size
+ *  itself. */
+export function setRoleScale(config: Config, role: CursorRole, scale: number): Config {
+  const next = clampScale(scale);
+  const scales = { ...config.scales };
+  const ownInPreset = getPreset(config, config.preset)?.scales?.[role] !== undefined;
+  if (!ownInPreset && next === config.defaultScale) delete scales[role];
+  else scales[role] = next;
+  return { ...config, scales };
+}
+
+function presetScale(config: Config, role: CursorRole): number | undefined {
+  return getPreset(config, config.preset)?.scales?.[role];
+}
+
+/** Whether a cursor keeps a size the selected preset doesn't give it, which a
+ *  Default size change leaves alone even while the two numbers match. */
+export function hasOwnSize(config: Config, role: CursorRole): boolean {
+  const own = config.scales[role];
+  return own !== undefined && own !== presetScale(config, role);
+}
+
+/** Drop a cursor's own size: back to the preset's size for it, or to Default
+ *  size when the preset sets none. */
+export function followPresetSize(config: Config, role: CursorRole): Config {
+  const scales = { ...config.scales };
+  const fromPreset = presetScale(config, role);
+  if (fromPreset === undefined) delete scales[role];
+  else scales[role] = fromPreset;
+  return { ...config, scales };
 }
 
 export function deletePreset(config: Config, id: string): Config {
@@ -419,7 +525,35 @@ export function importPresets(config: Config, json: string): ImportResult {
   else if (data && typeof data === "object" && Array.isArray((data as { presets?: unknown[] }).presets)) list = (data as { presets: unknown[] }).presets;
   else if (isUserPresetShape(data)) list = [data];
 
-  const valid = list.filter(isUserPresetShape).map((p) => ({ ...sanitizeUserPreset(p), id: genId() }));
+  const taken = allPresets(config).map((p) => p.label);
+  const valid = list.filter(isUserPresetShape).map((p) => {
+    const preset = { ...sanitizeUserPreset(p), id: genId() };
+    preset.label = unusedLabel(typedLabel(preset.label) || "Untitled", taken);
+    taken.push(preset.label);
+    return preset;
+  });
   if (!valid.length) return { config, added: 0, error: "No cursor presets found in that data." };
   return { config: { ...config, userPresets: [...config.userPresets, ...valid] }, added: valid.length };
+}
+
+/** The Preset list marks saved presets with this; a name typed with it would
+ *  show it twice. */
+export const SAVED_SUFFIX = " (saved)";
+
+/** A typed preset name without surrounding space or a trailing SAVED_SUFFIX. */
+function typedLabel(label: string): string {
+  let t = label.trim();
+  const suffix = SAVED_SUFFIX.trim().toLowerCase();
+  while (t.toLowerCase().endsWith(suffix)) t = t.slice(0, -suffix.length).trim();
+  return t;
+}
+
+/** `label`, or "label (2)", "label (3)"… when the list already has it in any
+ *  letter case. */
+function unusedLabel(label: string, taken: readonly string[]): string {
+  const lower = new Set(taken.map((t) => t.toLowerCase()));
+  if (!lower.has(label.toLowerCase())) return label;
+  let n = 2;
+  while (lower.has(`${label} (${n})`.toLowerCase())) n++;
+  return `${label} (${n})`;
 }

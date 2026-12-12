@@ -41,6 +41,14 @@ export function h(type: ElementType, props?: object | null, ...children: ReactNo
   return React.createElement(type, props, ...children);
 }
 
+/** Looks text up in the extension's translations, keyed by the English. */
+export type Translate = SafelightAPI["i18n"]["t"];
+
+/** The translator for the language in use; re-renders when it changes. */
+export function useT(): Translate {
+  return api().i18n.useT();
+}
+
 /** A cursor's display name, sourced from the core (api.cursors.labels) so it
  *  matches the rest of the app; falls back to our own copy on older app builds. */
 export function cursorLabel(role: CursorRole): string {

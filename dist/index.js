@@ -498,6 +498,9 @@ function api() {
 function h(type, props, ...children) {
   return React.createElement(type, props, ...children);
 }
+function useT() {
+  return api().i18n.useT();
+}
 function cursorLabel(role) {
   return apiRef?.cursors?.labels?.[role] ?? FALLBACK_LABELS[role] ?? role;
 }
@@ -572,9 +575,9 @@ function takeChosenFile(input) {
   return file;
 }
 var CUSTOM_PLACEHOLDER = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">\n  <circle cx="12" cy="12" r="6" fill="none" stroke="#fff" stroke-width="3"/>\n  <circle cx="12" cy="12" r="6" fill="none" stroke="#111" stroke-width="1.4"/>\n</svg>';
-function choicesFor(role) {
-  const arts = Object.keys(ART).filter((k) => ART[k].roles.includes(role)).map((k) => ({ value: k, label: ART[k].label }));
-  return [{ value: "preset", label: "From preset" }, { value: "system", label: "System default" }, ...arts, { value: "custom", label: "Custom SVG\u2026" }];
+function choicesFor(role, t) {
+  const arts = Object.keys(ART).filter((k) => ART[k].roles.includes(role)).map((k) => ({ value: k, label: t(ART[k].label) }));
+  return [{ value: "preset", label: t("From preset") }, { value: "system", label: t("System default") }, ...arts, { value: "custom", label: t("Custom SVG\u2026") }];
 }
 function copyText(t) {
   void navigator.clipboard?.writeText(t).catch(() => {
@@ -597,12 +600,13 @@ function cursorImageUrl(css) {
 function CursorPreview({ role, config }) {
   const h2 = h;
   const ui = getUi();
+  const t = useT();
   const held = heldElsewhereCss(role);
   if (held !== void 0) {
     const src = cursorImageUrl(held);
     return h2(
       "div",
-      { style: { ...S.previewBox, background: src ? SPLIT : ui.tokens.surface2, cursor: held }, title: HELD_ELSEWHERE },
+      { style: { ...S.previewBox, background: src ? SPLIT : ui.tokens.surface2, cursor: held }, title: t(HELD_ELSEWHERE) },
       src ? h2("img", { src, style: S.previewImg, alt: "", draggable: false }) : h2(ui.Badge, null, "OS")
     );
   }
@@ -611,51 +615,53 @@ function CursorPreview({ role, config }) {
   const content = c.image ? h2("img", { src: svgToDataUrl(c.image), style: S.previewImg, alt: "", draggable: false }) : h2(ui.Badge, null, "OS");
   return h2(
     "div",
-    { style: { ...S.previewBox, background: c.image ? SPLIT : ui.tokens.surface2, cursor }, title: c.image ? "Hover to preview the cursor" : `System cursor: ${c.css} \u2014 hover to preview` },
+    { style: { ...S.previewBox, background: c.image ? SPLIT : ui.tokens.surface2, cursor }, title: c.image ? t("Hover to preview the cursor") : t("System cursor: {cursor} \u2014 hover to preview", { cursor: c.css ?? "" }) },
     content
   );
 }
 function CustomEditor({ role, label, config, onPatch }) {
   const h2 = h;
   const ui = getUi();
+  const t = useT();
   const cur = config.custom[role] ?? { svg: "", hotspotX: 12, hotspotY: 12 };
   return h2(
     ui.Stack,
     { gap: 6, style: { padding: `2px 0 6px ${ROLE_COLUMN + ROW_GAP}px` } },
-    h2(ui.TextArea, { value: cur.svg, onChange: (v) => onPatch({ svg: v }), mono: true, rows: 4, placeholder: CUSTOM_PLACEHOLDER, "aria-label": `${label} custom SVG`, title: "Paste a small SVG; a 24\xD724 viewBox works best. The size control scales it." }),
-    cur.svg.trim() !== "" && !isUsableSvg(cur.svg) ? h2("span", { role: "alert", className: NOTE_TEXT }, "This SVG can't be read, so the system cursor is used.") : null,
+    h2(ui.TextArea, { value: cur.svg, onChange: (v) => onPatch({ svg: v }), mono: true, rows: 4, placeholder: CUSTOM_PLACEHOLDER, "aria-label": t("{cursor} custom SVG", { cursor: label }), title: t("Paste a small SVG; a 24\xD724 viewBox works best. The size control scales it.") }),
+    cur.svg.trim() !== "" && !isUsableSvg(cur.svg) ? h2("span", { role: "alert", className: NOTE_TEXT }, t("This SVG can't be read, so the system cursor is used.")) : null,
     h2(
       ui.Row,
       { gap: 10, wrap: true },
-      h2(ui.Field, { label: "Hotspot X" }, h2(ui.NumberInput, { value: cur.hotspotX, onChange: (n) => onPatch({ hotspotX: n }), min: 0, max: HOTSPOT_MAX, step: 1, width: "52px", "aria-label": `${label} hotspot X`, title: "In the SVG's own pixels" })),
-      h2(ui.Field, { label: "Hotspot Y" }, h2(ui.NumberInput, { value: cur.hotspotY, onChange: (n) => onPatch({ hotspotY: n }), min: 0, max: HOTSPOT_MAX, step: 1, width: "52px", "aria-label": `${label} hotspot Y`, title: "In the SVG's own pixels" }))
+      h2(ui.Field, { label: t("Hotspot X") }, h2(ui.NumberInput, { value: cur.hotspotX, onChange: (n) => onPatch({ hotspotX: n }), min: 0, max: HOTSPOT_MAX, step: 1, width: "52px", "aria-label": t("{cursor} hotspot X", { cursor: label }), title: t("In the SVG's own pixels") })),
+      h2(ui.Field, { label: t("Hotspot Y") }, h2(ui.NumberInput, { value: cur.hotspotY, onChange: (n) => onPatch({ hotspotY: n }), min: 0, max: HOTSPOT_MAX, step: 1, width: "52px", "aria-label": t("{cursor} hotspot Y", { cursor: label }), title: t("In the SVG's own pixels") }))
     )
   );
 }
 function RoleRow({ role, label, hint, config, onChoice, onScale, onFollow, onPatch }) {
   const h2 = h;
   const ui = getUi();
+  const t = useT();
   const value = config.overrides[role] ?? "preset";
   const held = heldElsewhereCss(role) !== void 0;
   const isImage = !!resolveRole(role, config).image;
   const pct = Math.round(scaleFor(role, config) * 100);
   const own = hasOwnSize(config, role);
   const fromPreset = getPreset(config, config.preset)?.scales?.[role] !== void 0;
-  const sizeTitle = own ? "Set for this cursor, so Default size doesn't change it" : fromPreset ? "Set by the preset, so Default size doesn't change it" : "Follows Default size";
+  const sizeTitle = own ? t("Set for this cursor, so Default size doesn't change it") : fromPreset ? t("Set by the preset, so Default size doesn't change it") : t("Follows Default size");
   const follow = h2(
     ui.Button,
-    { variant: "ghost", size: "sm", onClick: onFollow, disabled: !own, "aria-label": fromPreset ? `${label}: use the preset's size` : `${label}: follow the default size`, title: fromPreset ? "Use the preset's size" : "Follow Default size" },
+    { variant: "ghost", size: "sm", onClick: onFollow, disabled: !own, "aria-label": fromPreset ? t("{cursor}: use the preset's size", { cursor: label }) : t("{cursor}: follow the default size", { cursor: label }), title: fromPreset ? t("Use the preset's size") : t("Follow Default size") },
     "\u21BA"
   );
-  const size = held ? h2("div", { style: S.sizeNA, className: MUTED_TEXT, title: HELD_ELSEWHERE }, "\u2014") : isImage ? h2("div", { style: S.pctWrap }, h2(ui.NumberInput, { value: pct, onChange: (n) => onScale(n), min: 35, max: 200, step: 5, width: SIZE_INPUT_WIDTH, "aria-label": `${label} size`, title: sizeTitle }), h2("span", { className: MUTED_TEXT }, "%"), follow) : h2("div", { style: S.sizeNA, className: MUTED_TEXT, title: "Sized by the operating system" }, "\u2014");
+  const size = held ? h2("div", { style: S.sizeNA, className: MUTED_TEXT, title: t(HELD_ELSEWHERE) }, "\u2014") : isImage ? h2("div", { style: S.pctWrap }, h2(ui.NumberInput, { value: pct, onChange: (n) => onScale(n), min: 35, max: 200, step: 5, width: SIZE_INPUT_WIDTH, "aria-label": t("{cursor} size", { cursor: label }), title: sizeTitle }), h2("span", { className: MUTED_TEXT }, "%"), follow) : h2("div", { style: S.sizeNA, className: MUTED_TEXT, title: t("Sized by the operating system") }, "\u2014");
   return h2(
     "div",
     { key: role },
     h2(
       ui.Row,
       { gap: ROW_GAP, style: { padding: "4px 0", borderBottom: `1px solid ${ui.tokens.borderSubtle}` } },
-      h2("div", { style: S.roleInfo, title: hint }, h2("span", { className: LABEL_TEXT }, label)),
-      h2("div", { style: S.selectWrap, title: held ? HELD_ELSEWHERE : void 0 }, h2(ui.Select, { value, onChange: onChoice, options: choicesFor(role), disabled: held, ariaLabel: `${label} cursor` })),
+      h2("div", { style: S.roleInfo, title: hint === void 0 ? void 0 : t(hint) }, h2("span", { className: LABEL_TEXT }, label)),
+      h2("div", { style: S.selectWrap, title: held ? t(HELD_ELSEWHERE) : void 0 }, h2(ui.Select, { value, onChange: onChoice, options: choicesFor(role, t), disabled: held, ariaLabel: t("{cursor} cursor", { cursor: label }) })),
       size,
       h2(CursorPreview, { role, config })
     ),
@@ -672,9 +678,10 @@ function PreferencesPanel() {
   const [msg, setMsg] = useState("");
   const [advOpen, setAdvOpen] = useState(false);
   const fileRef = React.useRef(null);
+  const t = useT();
   React.useEffect(() => setConfig(reclaimCursors()), []);
   if (!hasUi()) {
-    return h2("p", { style: S.fallback, className: NOTE_TEXT }, "Custom Cursors needs a newer version of Safelight (with the shared UI kit). The cursors still apply \u2014 only this settings panel is unavailable until you update.");
+    return h2("p", { style: S.fallback, className: NOTE_TEXT }, t("Custom Cursors needs a newer version of Safelight (with the shared UI kit). The cursors still apply \u2014 only this settings panel is unavailable until you update."));
   }
   const ui = getUi();
   const commit = (next) => {
@@ -706,12 +713,12 @@ function PreferencesPanel() {
   const doImport = () => {
     const r = importPresets(config, importText);
     if (r.error) {
-      setMsg(r.error);
+      setMsg(t(r.error));
       return;
     }
     commit(r.config);
     setImportText("");
-    setMsg(`Imported ${r.added} preset${r.added === 1 ? "" : "s"}.`);
+    setMsg(t("Imported {count} presets.", { count: r.added }));
   };
   const exportText = () => {
     const own = isUser ? config.userPresets.find((p) => p.id === config.preset) : void 0;
@@ -720,28 +727,28 @@ function PreferencesPanel() {
   const shown = hostRoles();
   const primary = ROLES.filter((r) => r.group === "primary" && shown.includes(r.role));
   const advanced = ROLES.filter((r) => r.group === "advanced" && shown.includes(r.role));
-  const renderRow = (r) => h2(RoleRow, { key: r.role, role: r.role, label: cursorLabel(r.role), hint: r.hint, config, onChoice: (v) => setChoice(r.role, v), onScale: (n) => setScale(r.role, n), onFollow: () => commit(followPresetSize(config, r.role)), onPatch: (p) => patchCustom(r.role, p) });
+  const renderRow = (r) => h2(RoleRow, { key: r.role, role: r.role, label: t(cursorLabel(r.role)), hint: r.hint, config, onChoice: (v) => setChoice(r.role, v), onScale: (n) => setScale(r.role, n), onFollow: () => commit(followPresetSize(config, r.role)), onPatch: (p) => patchCustom(r.role, p) });
   const card = (title, ...rest) => h2(ui.Card, null, h2(ui.Section, { title }, h2(ui.Stack, { gap: 6 }, ...rest)));
   const managePanel = () => {
     if (mode === "save" || mode === "rename") {
-      return card(mode === "save" ? "Save current cursors as a preset" : "Rename preset", h2(ui.TextInput, { value: name, onChange: setName, placeholder: "Preset name" }), h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", variant: "primary", onClick: confirmName }, mode === "save" ? "Save" : "Rename"), h2(ui.Button, { size: "sm", onClick: closeMode }, "Cancel")));
+      return card(mode === "save" ? t("Save current cursors as a preset") : t("Rename preset"), h2(ui.TextInput, { value: name, onChange: setName, placeholder: t("Preset name") }), h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", variant: "primary", onClick: confirmName }, mode === "save" ? t("Save") : t("Rename")), h2(ui.Button, { size: "sm", onClick: closeMode }, t("Cancel"))));
     }
     if (mode === "delete") {
-      return card("Delete preset", h2("span", { className: LABEL_TEXT }, `Delete \u201C${active?.label ?? ""}\u201D?`), h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", variant: "danger", onClick: () => {
+      return card(t("Delete preset"), h2("span", { className: LABEL_TEXT }, t("Delete \u201C{name}\u201D?", { name: active?.label ?? "" })), h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", variant: "danger", onClick: () => {
         commit(deletePreset(config, config.preset));
         closeMode();
-      } }, "Delete"), h2(ui.Button, { size: "sm", onClick: closeMode }, "Cancel")));
+      } }, t("Delete")), h2(ui.Button, { size: "sm", onClick: closeMode }, t("Cancel"))));
     }
     if (mode === "export") {
       const text = exportText();
-      return card("Export preset", h2(ui.TextArea, { value: text, onChange: () => {
-      }, mono: true, rows: 5, readOnly: true }), h2(ui.Row, { gap: 6, wrap: true }, h2(ui.Button, { size: "sm", onClick: () => copyText(text) }, "Copy"), h2(ui.Button, { size: "sm", onClick: () => downloadText("cursor-presets.json", text) }, "Download"), config.userPresets.length > 1 ? h2(ui.Button, { size: "sm", onClick: () => downloadText("cursor-presets.json", exportPresets(config.userPresets)) }, "Download all") : null, h2(ui.Button, { size: "sm", onClick: closeMode }, "Close")));
+      return card(t("Export preset"), h2(ui.TextArea, { value: text, onChange: () => {
+      }, mono: true, rows: 5, readOnly: true }), h2(ui.Row, { gap: 6, wrap: true }, h2(ui.Button, { size: "sm", onClick: () => copyText(text) }, t("Copy")), h2(ui.Button, { size: "sm", onClick: () => downloadText("cursor-presets.json", text) }, t("Download")), config.userPresets.length > 1 ? h2(ui.Button, { size: "sm", onClick: () => downloadText("cursor-presets.json", exportPresets(config.userPresets)) }, t("Download all")) : null, h2(ui.Button, { size: "sm", onClick: closeMode }, t("Close"))));
     }
     if (mode === "import") {
-      return card("Import presets", h2(ui.TextArea, { value: importText, onChange: setImportText, mono: true, rows: 4, placeholder: "Paste exported preset JSON here\u2026" }), h2("input", { ref: fileRef, type: "file", accept: ".json,application/json", style: { display: "none" }, onChange: (e) => {
+      return card(t("Import presets"), h2(ui.TextArea, { value: importText, onChange: setImportText, mono: true, rows: 4, placeholder: t("Paste exported preset JSON here\u2026") }), h2("input", { ref: fileRef, type: "file", accept: ".json,application/json", style: { display: "none" }, onChange: (e) => {
         const f = takeChosenFile(e.target);
-        if (f) void f.text().then((t) => setImportText(t));
-      } }), msg ? h2("span", { className: MUTED_TEXT }, msg) : null, h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", onClick: () => fileRef.current?.click() }, "Choose file\u2026"), h2(ui.Button, { size: "sm", variant: "primary", onClick: doImport, disabled: !importText.trim() }, "Import"), h2(ui.Button, { size: "sm", onClick: closeMode }, "Close")));
+        if (f) void f.text().then((t2) => setImportText(t2));
+      } }), msg ? h2("span", { className: MUTED_TEXT }, msg) : null, h2(ui.Row, { gap: 6 }, h2(ui.Button, { size: "sm", onClick: () => fileRef.current?.click() }, t("Choose file\u2026")), h2(ui.Button, { size: "sm", variant: "primary", onClick: doImport, disabled: !importText.trim() }, t("Import")), h2(ui.Button, { size: "sm", onClick: closeMode }, t("Close"))));
     }
     return null;
   };
@@ -751,37 +758,37 @@ function PreferencesPanel() {
     h2(ui.Select, { value: config.preset, onChange: (id) => {
       commit(applyPreset(config, id));
       closeMode();
-    }, options: presets.map((p) => ({ value: p.id, label: p.builtin ? p.label : `${p.label}${SAVED_SUFFIX}` })), ariaLabel: "Preset", title: active?.description ?? (isUser ? "Your saved preset" : void 0) }),
+    }, options: presets.map((p) => ({ value: p.id, label: p.builtin ? t(p.label) : t("{name} (saved)", { name: p.label }) })), ariaLabel: t("Preset"), title: active?.description !== void 0 ? t(active.description) : isUser ? t("Your saved preset") : void 0 }),
     h2(
       ui.Row,
       { gap: 6, wrap: true },
       h2(ui.Button, { size: "sm", onClick: () => {
         setName("");
         setMode("save");
-      } }, "Save as preset"),
-      isUser && dirty ? h2(ui.Button, { size: "sm", onClick: () => commit(updateActivePreset(config)) }, "Update") : null,
+      } }, t("Save as preset")),
+      isUser && dirty ? h2(ui.Button, { size: "sm", onClick: () => commit(updateActivePreset(config)) }, t("Update")) : null,
       isUser ? h2(ui.Button, { size: "sm", onClick: () => {
         setName(active?.label ?? "");
         setMode("rename");
-      } }, "Rename") : null,
-      isUser ? h2(ui.Button, { size: "sm", variant: "danger", onClick: () => setMode("delete") }, "Delete") : null,
-      h2(ui.Button, { size: "sm", onClick: () => setMode("export") }, "Export"),
+      } }, t("Rename")) : null,
+      isUser ? h2(ui.Button, { size: "sm", variant: "danger", onClick: () => setMode("delete") }, t("Delete")) : null,
+      h2(ui.Button, { size: "sm", onClick: () => setMode("export") }, t("Export")),
       h2(ui.Button, { size: "sm", onClick: () => {
         setImportText("");
         setMsg("");
         setMode("import");
-      } }, "Import"),
-      dirty ? h2(ui.Badge, null, "Modified") : null
+      } }, t("Import")),
+      dirty ? h2(ui.Badge, null, t("Modified")) : null
     ),
     managePanel(),
     h2(
       ui.Row,
       { gap: 12, align: "center", justify: "space-between" },
-      h2(ui.Field, { label: "Default size" }, h2(ui.Row, { gap: 6 }, h2(ui.NumberInput, { value: Math.round(config.defaultScale * 100), onChange: setDefaultScale, min: 35, max: 200, step: 5, width: SIZE_INPUT_WIDTH, "aria-label": "Default size" }), h2("span", { className: MUTED_TEXT }, "%"))),
-      h2(ui.Button, { size: "sm", onClick: () => commit(resetTweaks(config)), title: "Return every cursor to the selected preset (keeps the default size)" }, "Reset tweaks")
+      h2(ui.Field, { label: t("Default size") }, h2(ui.Row, { gap: 6 }, h2(ui.NumberInput, { value: Math.round(config.defaultScale * 100), onChange: setDefaultScale, min: 35, max: 200, step: 5, width: SIZE_INPUT_WIDTH, "aria-label": t("Default size") }), h2("span", { className: MUTED_TEXT }, "%"))),
+      h2(ui.Button, { size: "sm", onClick: () => commit(resetTweaks(config)), title: t("Return every cursor to the selected preset (keeps the default size)") }, t("Reset tweaks"))
     ),
     ...primary.map(renderRow),
-    h2(ui.Row, { gap: 0 }, h2(ui.Button, { variant: "ghost", size: "sm", onClick: () => setAdvOpen(!advOpen), "aria-expanded": advOpen, title: "Pan and resize use the system cursors by default" }, `${advOpen ? "\u25BE" : "\u25B8"} Pan and resize`)),
+    h2(ui.Row, { gap: 0 }, h2(ui.Button, { variant: "ghost", size: "sm", onClick: () => setAdvOpen(!advOpen), "aria-expanded": advOpen, title: t("Pan and resize use the system cursors by default") }, `${advOpen ? "\u25BE" : "\u25B8"} ${t("Pan and resize")}`)),
     advOpen ? h2(ui.Stack, { gap: 0 }, ...advanced.map(renderRow)) : null
   );
 }

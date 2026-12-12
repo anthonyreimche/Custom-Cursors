@@ -59,11 +59,35 @@ export function seededReact(React: ReactLib, seed: { mode?: string; advOpen?: bo
   return { ...React, useState };
 }
 
-export function makeFakeApi(React: ReactLib, config?: string) {
+/** A plural message: one text per plural category, picked by `count`. */
+export type Message = string | ({ other: string } & Partial<Record<Intl.LDMLPluralRule, string>>);
+
+/** Fills `{name}` placeholders and picks a plural form the way core does. */
+function format(message: Message, values: Readonly<Record<string, string | number>> | undefined, language: string): string {
+  const count = values?.count;
+  const text =
+    typeof message === "string"
+      ? message
+      : (typeof count === "number" ? message[new Intl.PluralRules(language).select(count)] : undefined) ?? message.other;
+  return text.replace(/\{(\w+)\}/g, (token, name: string) => (values?.[name] === undefined ? token : String(values[name])));
+}
+
+export function makeFakeApi(
+  React: ReactLib,
+  config?: string,
+  { language = "en", messages = {} as Record<string, Message> } = {},
+) {
   const store: Record<string, unknown> = {};
   if (config) store.config = config;
+  /** Every key the panel asked api.i18n for, in any language. */
+  const asked = new Set<string>();
+  const t = (key: string, values?: Readonly<Record<string, string | number>>): string => {
+    asked.add(key);
+    return format(messages[key] ?? key, values, language);
+  };
   const fake = {
     react: React,
+    i18n: { t, useT: () => t, language: () => language, useLanguage: () => language, onChange: () => () => {} },
     settings: {
       get: (k: string, f: unknown) => (k in store ? store[k] : f),
       set: (k: string, v: unknown) => {
@@ -79,5 +103,5 @@ export function makeFakeApi(React: ReactLib, config?: string) {
   };
   // The panel touches only the members above; the rest of SafelightAPI stays unstubbed.
   const api = fake as unknown as SafelightAPI;
-  return { api, store };
+  return { api, store, asked };
 }

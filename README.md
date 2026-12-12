@@ -52,6 +52,10 @@ this tab opens or Safelight starts. "Reset tweaks" returns every cursor to the s
 preset, including a saved preset's own custom SVGs and sizes, and keeps the
 default size.
 
+## Languages
+
+From 1.1.0, on Safelight 3.2.11 or newer, Preferences ▸ Custom Cursors follows Safelight's language: English, French, German, Simplified Chinese and Traditional Chinese. The translations are in `locales/`, keyed by the English text. Your saved and exported presets keep the names you gave them.
+
 ## How it works
 
 Safelight resolves canvas cursors through named **tokens** (`pick`, `zoom-in`,

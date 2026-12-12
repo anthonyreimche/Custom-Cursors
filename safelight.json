@@ -1,7 +1,7 @@
 {
   "id": "com.safelight.custom-cursors",
   "name": "Custom Cursors",
-  "version": "1.0.3",
+  "version": "1.1.0",
   "description": "A built-in cursor preset plus your own saved presets, per-cursor overrides and custom SVGs. Restyle Safelight's colour picker, zoom, crosshair and crop cursors.",
   "author": "Anthony",
   "main": "dist/index.js",
@@ -9,5 +9,8 @@
   "categories": ["Interface", "Develop"],
   "keywords": ["cursor", "cursors", "pointer", "eyedropper", "picker", "crosshair", "theme", "accessibility"],
   "repository": "anthonyreimche/Custom-Cursors",
-  "minAppVersion": "2.4.3"
+  "minAppVersion": "3.2.11",
+  "languages": {
+    "available": ["en", "fr", "de", "zh-Hans", "zh-Hant"]
+  }
 }
